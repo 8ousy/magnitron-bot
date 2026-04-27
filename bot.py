@@ -24,8 +24,8 @@ TEXTS = {
         'choose_language': "Выберите язык / Choose language:",
         'conditions': (
             "📋 *Условия заказа Magnitron-2:*\n\n"
-            "💰 Цена: 1500 EUR + доставка (рассчитывается индивидуально)\n"
-            "💳 Предоплата: 50% (750 EUR)\n"
+            "💰 Цена: 1700 EUR + доставка (рассчитывается индивидуально)\n"
+            "💳 Предоплата: 50% (850 EUR)\n"
             "🧾 Способы оплаты: RUB / EUR / USD наличными, банковский перевод, PayPal, crypto\n"
             "📦 Производство: 3 месяца (производство запускается после набора 10 заказов, мы проинформируем вас о старте)\n"
             "🌍 Доставка: по всему миру из Екатеринбурга\n\n"
@@ -51,8 +51,8 @@ TEXTS = {
         'choose_language': "Choose language / Выберите язык:",
         'conditions': (
             "📋 *Magnitron-2 Order Terms:*\n\n"
-            "💰 Price: 1500 EUR + shipping (calculated individually)\n"
-            "💳 Prepayment: 50% (750 EUR)\n"
+            "💰 Price: 1700 EUR + shipping (calculated individually)\n"
+            "💳 Prepayment: 50% (850 EUR)\n"
             "🧾 Payment methods: RUB / EUR / USD cash, bank transfer, PayPal, crypto\n"
             "📦 Production: 3 months (production starts after receiving 10 orders, we will inform you when it begins)\n"
             "🌍 Shipping: worldwide from Yekaterinburg\n\n"
