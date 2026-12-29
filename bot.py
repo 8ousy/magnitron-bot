@@ -1,3 +1,6 @@
+import asyncio
+from batch import TERMS
+import re
 import os
 import requests
 from datetime import datetime
@@ -5,108 +8,125 @@ from telegram import Update, InlineKeyboardButton, InlineKeyboardMarkup
 from telegram.ext import Application, CommandHandler, MessageHandler, CallbackQueryHandler, ContextTypes, filters, ConversationHandler
 
 # Константы для состояний разговора
-CHOOSING_LANGUAGE, WAITING_NAME, WAITING_SURNAME, WAITING_PHONE, WAITING_EMAIL, WAITING_ADDRESS = range(6)
+CHOOSING_LANGUAGE, WAITING_NAME, WAITING_EMAIL, WAITING_COUNTRY, WAITING_RETRY = range(5)
 
 # ID владельца бота для уведомлений
 OWNER_ID = 215798032
 
-# URL Google Apps Script webhook
-SHEETS_WEBHOOK_URL = "https://script.google.com/macros/s/AKfycbzoZokR5tw34zR-iPq_45jNXxoO5qIz0n8deF7R399Vj1tq73KYm7_0pXhDBTRmSpDTaw/exec"
+# Stable identifier for this production run
+BATCH_STATE = os.getenv("BATCH_STATE", "waitlist")
+if BATCH_STATE not in {"waitlist", "open", "sold"}:
+    raise ValueError("Invalid BATCH_STATE")
+BATCH_ID = "magnitron-2-spring-2027"
+NEXT_BATCH_ID = "magnitron-2-after-6"
 
-# Тексты на разных языках
 TEXTS = {
     'ru': {
-        'welcome': (
-            "Привет! 👋\n\n"
-            "Добро пожаловать в *Magnitron Lab*.\n\n"
-            "Мы создаём экспериментальные кассетные музыкальные инструменты ручной сборки."
-        ),
+        'welcome': "*Magnitron-2 · Партия №6*\nЛист ожидания",
         'choose_language': "Выберите язык / Choose language:",
         'conditions': (
-            "📋 *Условия заказа Magnitron-2:*\n\n"
-            "💰 Цена: 1700 EUR + доставка (рассчитывается индивидуально)\n"
-            "💳 Предоплата: 50% (850 EUR)\n"
-            "🧾 Способы оплаты: RUB / EUR / USD наличными, банковский перевод, PayPal, crypto\n"
-            "📦 Производство: 3 месяца (производство запускается после набора 10 заказов, мы проинформируем вас о старте)\n"
-            "🌍 Доставка: по всему миру из Екатеринбурга\n\n"
-            "Готовы оформить предзаказ?"
+            "Как только откроется предзаказ, вы получите уведомление в этом чате.\n\n"
+            "Запись в лист ожидания бесплатна и не гарантирует бронь. "
+            "Аппарат закрепляется за вами после внесения предоплаты.\n\n"
+            f"{TERMS['ru']}"
         ),
-        'agree': "✅ Да, готов оформить",
-        'think': "🤔 Нужно подумать",
-        'agreed': "Отлично! 🎉\n\nМне нужно собрать несколько данных для оформления заказа.\n\nПожалуйста, укажите ваше *имя*:",
-        'thinking': "Конечно, не торопитесь! 🙂\n\nКогда будете готовы, просто напишите /start снова.\n\nЕсли есть вопросы — пишите!",
-        'ask_surname': "Спасибо! Теперь укажите вашу *фамилию*:",
-        'ask_phone': "Отлично! Укажите ваш *номер телефона* (с кодом страны):",
-        'ask_email': "Хорошо! Теперь укажите ваш *email*:",
-        'ask_address': "Отлично! И последнее — укажите *полный адрес доставки*\n(страна, город, улица, дом, квартира, индекс):",
-        'thank_you': "✅ *Спасибо большое!*\n\nВаша заявка принята. Мы свяжемся с вами в ближайшее время для подтверждения деталей заказа.\n\nЕсли возникнут вопросы — смело пишите @low808!",
-        'cancelled': "❌ Заказ отменён.\n\nНапишите /start, когда будете готовы!"
+        'contact': "Написать Ильдару",
+        'open': "*Magnitron-2 · Партия №6*\nПредзаказ открыт\n\n"
+                "Если вы уже в листе ожидания, повторно заполнять анкету не нужно. Аппарат закрепляется за вами после внесения предоплаты.",
+        'apply': "Оставить заявку",
+        'requested': "Ваша заявка принята.",
+        'already_requested': "Ваша заявка уже принята.",
+        'payment': "Чтобы уточнить наличие и получить реквизиты, напишите Ильдару @low808. "
+                   "Аппарат закрепляется за вами после внесения предоплаты (€900).",
+        'sold': "*Magnitron-2 · Партия №6*\nВсе 12 аппаратов проданы.\n\n"
+                "Оставьте заявку на следующую партию. Уведомление об открытии предзаказа придёт в этот чат.",
+        'next': "Вы в листе ожидания следующей партии.",
+        'next_duplicate': "Вы уже в списке на следующую партию.",
+        'agree': "Оставить заявку",
+        'think': "В другой раз",
+        'agreed': "1/3 · Как вас зовут?",
+        'thinking': "Если решите записаться, отправьте /start.",
+        'ask_email': "2/3 · Оставьте адрес электронной почты.",
+        'invalid_email': "Кажется, в адресе опечатка. Проверьте его и отправьте ещё раз.",
+        'ask_country': "3/3 · В какую страну отправлять аппарат?",
+        'thank_you': "Вы в листе ожидания партии №6.",
+        'duplicate': "Вы уже в листе ожидания партии №6.",
+        'next_steps': "Как только откроется предзаказ, вы получите уведомление в этом чате.\n\nПо всем вопросам можно написать Ильдару @low808.",
+        'retry': "Не удалось проверить, сохранилась ли заявка. Отправьте /retry, чтобы попробовать ещё раз. "
+                 "Заново заполнять анкету не нужно.\n\nВыйти: /cancel",
+        'cancelled': "Чтобы начать заново, отправьте /start."
     },
     'en': {
-        'welcome': (
-            "Hello! 👋\n\n"
-            "Welcome to *Magnitron Lab*.\n\n"
-            "We create experimental handcrafted cassette-based musical instruments."
-        ),
-        'choose_language': "Choose language / Выберите язык:",
+        'welcome': "*Magnitron-2 · Batch #6*\nWaitlist",
         'conditions': (
-            "📋 *Magnitron-2 Order Terms:*\n\n"
-            "💰 Price: 1700 EUR + shipping (calculated individually)\n"
-            "💳 Prepayment: 50% (850 EUR)\n"
-            "🧾 Payment methods: RUB / EUR / USD cash, bank transfer, PayPal, crypto\n"
-            "📦 Production: 3 months (production starts after receiving 10 orders, we will inform you when it begins)\n"
-            "🌍 Shipping: worldwide from Yekaterinburg\n\n"
-            "Ready to place a pre-order?"
+            "Joining is free and doesn’t reserve a unit. We’ll notify everyone at the same time when pre-orders open. "
+            "We reserve units in the order deposits arrive.\n\n"
+            f"{TERMS['en']}"
         ),
-        'agree': "✅ Yes, ready to order",
-        'think': "🤔 Need to think",
-        'agreed': "Great! 🎉\n\nI need to collect some information to process your order.\n\nPlease provide your *first name*:",
-        'thinking': "Of course, take your time! 🙂\n\nWhen you're ready, just type /start again.\n\nIf you have questions — feel free to ask!",
-        'ask_surname': "Thank you! Now please provide your *last name*:",
-        'ask_phone': "Perfect! Please provide your *phone number* (with country code):",
-        'ask_email': "Good! Now please provide your *email*:",
-        'ask_address': "Excellent! And finally — please provide your *full shipping address*\n(country, city, street, building, apartment, postal code):",
-        'thank_you': "✅ *Thank you very much!*\n\nYour request has been received. We will contact you shortly to confirm order details.\n\nIf you have any questions — feel free to reach out to @low808!",
-        'cancelled': "❌ Order cancelled.\n\nType /start when you're ready!"
+        'contact': "Message @low808",
+        'open': "*Magnitron-2 · Batch #6*\nPre-orders are open\n\n"
+                "We reserve units in the order deposits arrive. If you’re on the waitlist, you can skip the form.",
+        'apply': "Request a pre-order",
+        'requested': "Your pre-order request is saved.",
+        'already_requested': "We already have your pre-order request.",
+        'payment': "Message @low808 to check availability and get payment details. Your unit is reserved once we receive the €900 deposit.",
+        'sold': "*Magnitron-2 · Batch #6*\nAll 12 units have sold.\n\n"
+                "Join the waitlist for the next batch. Joining is free and doesn’t reserve a unit.",
+        'next': "You’re on the waitlist for the next batch.",
+        'next_duplicate': "You’re already on the waitlist for the next batch.",
+        'agree': "Join the waitlist",
+        'think': "Maybe later",
+        'agreed': "1/3 · What’s your name?",
+        'thinking': "Send /start when you’re ready to join.",
+        'ask_email': "2/3 · What’s your email address?",
+        'invalid_email': "Please check your email address and enter it again.",
+        'ask_country': "3/3 · Delivery country?",
+        'thank_you': "You’re on the waitlist for batch #6.",
+        'duplicate': "You’re already on the waitlist for this batch.",
+        'next_steps': (
+            "We’ll message you here when pre-orders open. No action needed for now.\n\n"
+            "Questions? @low808"
+        ),
+        'retry': "We couldn’t confirm your entry. Send /retry to try again with the same details or /cancel to exit.",
+        'cancelled': "Conversation ended. Send /start to begin again."
     }
 }
 
+
 def save_to_sheets(data):
-    """Отправка заказа в Google Sheets через webhook"""
+    url = os.getenv("SHEETS_WEBHOOK_URL")
+    secret = os.getenv("SHEETS_WEBHOOK_SECRET")
+    if not url or not secret:
+        return None
+
+    batch = NEXT_BATCH_ID if BATCH_STATE == "sold" else BATCH_ID
+    key = f"{batch}:{data['user_id']}"
     try:
-        response = requests.post(SHEETS_WEBHOOK_URL, json=data)
-        if response.status_code == 200:
-            print("✅ Данные отправлены в Google Sheets")
-        else:
-            print(f"⚠️ Ошибка отправки: {response.status_code}")
-    except Exception as e:
-        print(f"❌ Ошибка при отправке в Google Sheets: {e}")
+        response = requests.post(url, json={**data, "state": BATCH_STATE, "key": key, "secret": secret},
+                                 timeout=(4, 15))
+        response.raise_for_status()
+        result = response.json()
+    except (requests.RequestException, ValueError):
+        return None
+
+    if isinstance(result, dict) and result.get("key") == key:
+        if result.get("status") == "missing" and data["action"] == "begin":
+            return "missing"
+        if result.get("status") in ("saved", "duplicate"):
+            return result["status"]
+    return None
+
 
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     """Обработчик команды /start"""
+    context.user_data.clear()
     user = update.effective_user
     username = user.username if user.username else "Не указан"
     
     # Сохраняем username в контексте
     context.user_data['username'] = username
     context.user_data['user_id'] = user.id
-    context.user_data['first_name'] = user.first_name or ""
     context.user_data['timestamp'] = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-    
-    # Уведомляем ТОЛЬКО владельца о новом пользователе
-    if user.id != OWNER_ID:
-        try:
-            await context.bot.send_message(
-                chat_id=OWNER_ID,
-                text=f"🔔 *Новый пользователь в боте!*\n\n"
-                     f"👤 Username: @{username}\n"
-                     f"🆔 User ID: {user.id}\n"
-                     f"📝 Имя в TG: {user.first_name}\n"
-                     f"⏰ {context.user_data['timestamp']}",
-                parse_mode='Markdown'
-            )
-        except Exception as e:
-            print(f"Ошибка при отправке уведомления: {e}")
     
     # Показываем выбор языка
     keyboard = [
@@ -134,10 +154,15 @@ async def language_selected(update: Update, context: ContextTypes.DEFAULT_TYPE):
     
     t = TEXTS[lang]
     
-    welcome_text = f"{t['welcome']}\n\n{t['conditions']}"
-    
+    if BATCH_STATE == 'open':
+        welcome_text = f"{t['open']}\n\n{TERMS[lang]}"
+    elif BATCH_STATE == 'sold':
+        welcome_text = t['sold']
+    else:
+        welcome_text = f"{t['welcome']}\n\n{t['conditions']}"
+
     keyboard = [
-        [InlineKeyboardButton(t['agree'], callback_data='agree')],
+        [InlineKeyboardButton(t['apply' if BATCH_STATE == 'open' else 'agree'], callback_data='agree')],
         [InlineKeyboardButton(t['think'], callback_data='think')]
     ]
     reply_markup = InlineKeyboardMarkup(keyboard)
@@ -152,98 +177,97 @@ async def button_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
     lang = context.user_data.get('language', 'ru')
     t = TEXTS[lang]
     
+    if 'language' not in context.user_data:
+        return CHOOSING_LANGUAGE
+
     if query.data == 'agree':
-        await query.edit_message_text(t['agreed'], parse_mode='Markdown')
-        return WAITING_NAME
+        return await submit_order(update, context)
     
     elif query.data == 'think':
         await query.edit_message_text(t['thinking'])
         return ConversationHandler.END
 
-async def receive_name(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    """Получение имени"""
-    context.user_data['name'] = update.message.text
-    lang = context.user_data.get('language', 'ru')
-    await update.message.reply_text(TEXTS[lang]['ask_surname'], parse_mode='Markdown')
-    return WAITING_SURNAME
-
-async def receive_surname(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    """Получение фамилии"""
-    context.user_data['surname'] = update.message.text
-    lang = context.user_data.get('language', 'ru')
-    await update.message.reply_text(TEXTS[lang]['ask_phone'], parse_mode='Markdown')
-    return WAITING_PHONE
-
-async def receive_phone(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    """Получение телефона"""
-    context.user_data['phone'] = update.message.text
-    lang = context.user_data.get('language', 'ru')
-    await update.message.reply_text(TEXTS[lang]['ask_email'], parse_mode='Markdown')
+async def receive_name(update, context):
+    texts = TEXTS[context.user_data['language']]
+    name = update.message.text.strip()
+    if not name:
+        await update.message.reply_text(texts['agreed'])
+        return WAITING_NAME
+    context.user_data['name'] = name
+    await update.message.reply_text(texts['ask_email'])
     return WAITING_EMAIL
 
-async def receive_email(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    """Получение email"""
-    context.user_data['email'] = update.message.text
-    lang = context.user_data.get('language', 'ru')
-    await update.message.reply_text(TEXTS[lang]['ask_address'], parse_mode='Markdown')
-    return WAITING_ADDRESS
 
-async def receive_address(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    """Получение адреса и завершение"""
-    context.user_data['address'] = update.message.text
+async def receive_email(update, context):
+    texts = TEXTS[context.user_data['language']]
+    email = update.message.text.strip()
+    if not re.fullmatch(r"[^\s@]+@[^\s@]+\.[^\s@]+", email):
+        await update.message.reply_text(texts['invalid_email'])
+        return WAITING_EMAIL
+    context.user_data['email'] = email
+    await update.message.reply_text(texts['ask_country'])
+    return WAITING_COUNTRY
+
+
+async def receive_country(update, context):
+    country = update.message.text.strip()
+    if not country:
+        await update.message.reply_text(TEXTS[context.user_data['language']]['ask_country'])
+        return WAITING_COUNTRY
+    context.user_data['country'] = country
+    return await submit_order(update, context)
+
+
+async def submit_order(update, context):
     lang = context.user_data.get('language', 'ru')
     
-    # Подготовка данных для сохранения
-    order_data = {
-        'timestamp': context.user_data['timestamp'],
-        'language': lang,
-        'username': context.user_data['username'],
-        'user_id': context.user_data['user_id'],
-        'name': context.user_data['name'],
-        'surname': context.user_data['surname'],
-        'phone': context.user_data['phone'],
-        'email': context.user_data['email'],
-        'address': context.user_data['address'],
-        'status': 'Новый'
-    }
-    
-    # Отправляем в Google Sheets
-    try:
-        save_to_sheets(order_data)
-    except Exception as e:
-        print(f"Ошибка при отправке в Google Sheets: {e}")
-    
-    # Уведомляем ТОЛЬКО владельца
-    if update.effective_user.id != OWNER_ID:
+    texts = TEXTS[lang]
+    data = context.user_data
+    action = 'save' if 'country' in data else 'begin'
+    result = await asyncio.to_thread(save_to_sheets, {**data, 'action': action})
+    reply = update.callback_query.edit_message_text if update.callback_query else update.message.reply_text
+    if result is None:
+        await reply(texts['retry'])
+        return WAITING_RETRY
+    if result == 'missing':
+        await reply(texts['agreed'])
+        return WAITING_NAME
+
+    if result == 'saved' and update.effective_user.id != OWNER_ID:
+        label = {'open': 'Предзаказ №6', 'sold': 'Лист следующей партии',
+                 'waitlist': 'Лист ожидания №6'}[BATCH_STATE]
+        notification = f"Magnitron-2 · {label} · {lang.upper()}\n"
+        if action == 'save':
+            notification += (f"Имя: {data['name']}\nEmail: {data['email']}\n"
+                             f"Страна доставки: {data['country']}\n")
+        notification += f"Telegram: {data['username']} · {data['user_id']}\n{data['timestamp']}"
         try:
-            notification = (
-                f"🎯 *НОВЫЙ ЗАКАЗ MAGNITRON-2!*\n\n"
-                f"━━━━━━━━━━━━━━━━━━━━\n"
-                f"🌍 Язык: {'Русский' if lang == 'ru' else 'English'}\n\n"
-                f"👤 *Клиент:*\n"
-                f"Имя: {context.user_data['name']} {context.user_data['surname']}\n"
-                f"Telegram: @{context.user_data['username']}\n\n"
-                f"📞 *Контакты:*\n"
-                f"Телефон: {context.user_data['phone']}\n"
-                f"Email: {context.user_data['email']}\n\n"
-                f"📍 *Адрес доставки:*\n"
-                f"{context.user_data['address']}\n\n"
-                f"━━━━━━━━━━━━━━━━━━━━\n"
-                f"⏰ {context.user_data['timestamp']}\n"
-                f"🆔 User ID: {context.user_data['user_id']}"
-            )
-            await context.bot.send_message(chat_id=OWNER_ID, text=notification, parse_mode='Markdown')
-        except Exception as e:
-            print(f"Ошибка при отправке уведомления: {e}")
-    
-    # Благодарим пользователя
-    await update.message.reply_text(TEXTS[lang]['thank_you'], parse_mode='Markdown')
-    
+            await context.bot.send_message(chat_id=OWNER_ID, text=notification)
+        except Exception:
+            print("Не удалось уведомить владельца о сохранённой заявке")
+
+    duplicate = result == 'duplicate'
+    markup = None
+    if BATCH_STATE == 'open':
+        message = 'already_requested' if duplicate else 'requested'
+        follow_up = texts['payment']
+        contact = InlineKeyboardButton(texts['contact'], url="https://t.me/low808")
+        markup = InlineKeyboardMarkup([[contact]])
+    else:
+        if BATCH_STATE == 'sold':
+            message = 'next_duplicate' if duplicate else 'next'
+        else:
+            message = 'duplicate' if duplicate else 'thank_you'
+        follow_up = texts['next_steps']
+    await reply(f"{texts[message]}\n\n{follow_up}", reply_markup=markup)
+    context.user_data.clear()
     return ConversationHandler.END
+
 
 async def cancel(update: Update, context: ContextTypes.DEFAULT_TYPE):
     """Отмена диалога"""
     lang = context.user_data.get('language', 'ru')
+    context.user_data.clear()
     await update.message.reply_text(TEXTS[lang]['cancelled'], parse_mode='Markdown')
     return ConversationHandler.END
 
@@ -257,16 +281,17 @@ def main():
     conv_handler = ConversationHandler(
         entry_points=[CommandHandler('start', start)],
         states={
-            CHOOSING_LANGUAGE: [CallbackQueryHandler(language_selected, pattern='^lang_')],
+            CHOOSING_LANGUAGE: [
+                CallbackQueryHandler(language_selected, pattern='^lang_(ru|en)$'),
+                CallbackQueryHandler(button_callback, pattern='^(agree|think)$'),
+            ],
+            WAITING_RETRY: [CommandHandler('retry', submit_order)],
             WAITING_NAME: [MessageHandler(filters.TEXT & ~filters.COMMAND, receive_name)],
-            WAITING_SURNAME: [MessageHandler(filters.TEXT & ~filters.COMMAND, receive_surname)],
-            WAITING_PHONE: [MessageHandler(filters.TEXT & ~filters.COMMAND, receive_phone)],
             WAITING_EMAIL: [MessageHandler(filters.TEXT & ~filters.COMMAND, receive_email)],
-            WAITING_ADDRESS: [MessageHandler(filters.TEXT & ~filters.COMMAND, receive_address)],
+            WAITING_COUNTRY: [MessageHandler(filters.TEXT & ~filters.COMMAND, receive_country)],
         },
         fallbacks=[
             CommandHandler('cancel', cancel),
-            CallbackQueryHandler(button_callback)
         ],
         allow_reentry=True
     )

@@ -4,7 +4,7 @@ app = "magnitron-bot-8ousy"
   dockerfile = "Dockerfile"
 
 [env]
-  BOT_TOKEN = "8510850950:AAGIPW4lL4rzJpssnJbwY4MR8Lm2AdD3Xp8"
+  BATCH_STATE = "open"
 
 [[vm]]
   memory = '256mb'
